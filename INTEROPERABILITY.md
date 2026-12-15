@@ -319,8 +319,8 @@ request row of Tables 14-2 to 14-4 is answered without an error IIN:
 | DNP Users Group IED certification procedures (dnp3c 0.3.0): 3.1 rev 1 at subset levels 2 and 3, 2.7 at level 2 | ✅ `make conformance`, against the [test outstation](internal/cmd/conformance) with dnp3-interop's dnp3c runner; not a certification |
 | Master against outstation, every function | ✅ |
 | Concurrency, many masters, reconnects, cancellation, `-race` | ✅ |
-| As master against opendnp3 3.1.2, DSC go-dnp3 v0.9.1, dnp3py 0.6.0 and cB-Sigma dnp3 v0.3.2 outstations | ✅ `make interop`, dnp3-interop v0.13.1 |
-| As outstation against the same masters and nfm-dnp3 1.0.1 | ✅ `make interop`, dnp3-interop v0.13.1; nfm-dnp3 with the exceptions under [Interop coverage](#interop-coverage) |
+| As master against opendnp3 3.1.2, DSC go-dnp3 v0.9.1, dnp3py 0.6.0 and cB-Sigma dnp3 v0.3.2 outstations | ✅ `make interop`, dnp3-interop v0.13.2 |
+| As outstation against the same masters and nfm-dnp3 1.0.1 | ✅ `make interop`, dnp3-interop v0.13.2; nfm-dnp3 with the exceptions under [Interop coverage](#interop-coverage) |
 | TLS with mutual authentication, both roles | ✅ against opendnp3, DSC go-dnp3 and cB-Sigma dnp3, including a refused certificate of another CA |
 | UDP, both roles | ✅ against opendnp3, DSC go-dnp3 and cB-Sigma dnp3; the master against opendnp3's outstation from a container on its network, as that outstation answers one fixed peer |
 | Serial, both roles | ✅ against opendnp3, DSC go-dnp3 and cB-Sigma dnp3 over a pseudo-terminal bridged to TCP |
@@ -412,11 +412,13 @@ findings about the references that the suite works with: opendnp3's UDP
 outstation answers only the fixed peer it is given, so go-dnp3's master
 runs in a container on its network for that test; DSC go-dnp3's
 outstation answers g121 reads of variation 1 only, not variation 0; and
-it, like go-dnp3, leaves g50v4 out of class 0. A fourth: when a master's first requests
-cross opendnp3's startup unsolicited response, opendnp3 can send the next
-unsolicited response before the confirm of the first arrives and then leave
-a READ unanswered until its unsolicited confirm timeout (5 s) has passed;
-the tests allow for it.
+it, like go-dnp3, leaves g50v4 out of class 0. A fourth: while it transmits, opendnp3 3.1.2
+keeps one received request for later, and a second request replaces the
+first (dnp3-interop#76). When a master's first READ crosses opendnp3's
+startup unsolicited response, either the CONFIRM of that response is lost
+and the READ waits for the unsolicited confirm timeout (5 s), or the READ is
+lost and never answered. The tests that read at once after connecting allow
+for the wait and repeat the READ.
 
 opendnp3's master refuses go-dnp3's answer to SAVE_CONFIG: the Delay Time
 object (g52v2) that IEEE 1815-2012 4.4.12 requires. Its `PerformFunction`
