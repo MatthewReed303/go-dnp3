@@ -9,6 +9,7 @@ import (
 	"net"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -130,12 +131,7 @@ func (r *reportRig) connect(ip string) net.Conn {
 func (r *reportRig) wasDecided(ip string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for _, d := range r.decided {
-		if d == ip {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(r.decided, ip)
 }
 
 // closedNow reports whether the client closed its end of a pipe, without
@@ -367,7 +363,7 @@ func TestDualEndpointClosesConnectionInHandOnGoexit(t *testing.T) {
 		if !closedNow(peer) {
 			t.Fatal("connection in hand not closed when its RemoteAddr ended the goroutine")
 		}
-		c.lane.Settle()
+		c.settle()
 		if n := log.count("callback ended its goroutine: the dual end point goes on accepting"); n != 1 {
 			t.Fatalf("goroutine ended: %d entries, want 1\n%s", n, log.dump())
 		}

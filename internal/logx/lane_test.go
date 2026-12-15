@@ -184,3 +184,46 @@ func TestLaneRefreshesLevel(t *testing.T) {
 	lane.Close(time.Second, false)
 	lane.Refresh() // after Close: nothing
 }
+
+// TestAddSharedAfterClose: an observation of AddShared after Close is
+// discarded and counted as discarded, whatever the shared observations
+// Close discarded.
+func TestAddSharedAfterClose(t *testing.T) {
+	l := NewLane()
+	block := make(chan struct{})
+	in := make(chan struct{})
+	l.Add(func() { close(in); <-block })
+	<-in
+	for range SharedDepth {
+		l.AddShared(func() {})
+	}
+	l.Close(10*time.Millisecond, false) // abandons the goroutine; discards SharedDepth
+	before := l.Stats()
+	l.AddShared(func() {})
+	after := l.Stats()
+	if after.Discarded != before.Discarded+1 || after.Dropped != before.Dropped {
+		t.Errorf("AddShared after Close: before %+v after %+v, want one more discarded", before, after)
+	}
+	close(block)
+}
+
+// TestAddSharedQueueFull: an AddShared that finds the queue full while
+// its share has room is dropped and counted once, and gives its place in
+// the share back.
+func TestAddSharedQueueFull(t *testing.T) {
+	l := NewLane()
+	block, in := make(chan struct{}), make(chan struct{})
+	l.Add(func() { close(in); <-block })
+	<-in
+	for range LaneDepth {
+		l.Add(func() {})
+	}
+	before := l.Stats()
+	l.AddShared(func() { t.Error("observation of a full queue delivered") })
+	after := l.Stats()
+	if after.Dropped != before.Dropped+1 || l.shared.Load() != 0 {
+		t.Fatalf("Stats %+v after %+v, shared %d; want one more drop and no place held", after, before, l.shared.Load())
+	}
+	close(block)
+	l.Settle()
+}
