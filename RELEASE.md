@@ -12,6 +12,7 @@
 
 ### Changed
 
+- The automatic event poll (`WithAutoEventPoll`) paces itself when an outstation goes on reporting events (IIN1.1..1.3) that an event poll does not bring, a class bit that stays set: after an event poll that brought no events while the outstation still reported some, the next automatic event poll waits until the response timeout has passed since, as the automatic time synchronization does for NEED_TIME. Before, each response queued the next event poll back to back (17,000 READs in 1.6 s against a scripted outstation on loopback). An event poll that brings events, or leaves none reported, lifts it. Who notices: an application whose outstation has such a bit, which now sees one event poll per response timeout.
 - A `WithPoll` of `app.ClassHeaders(1, 2, 3, 0)` is an integrity poll: when it completes, an integrity poll queued for a restart (IIN1.7) or an event buffer overflow (IIN2.3) is skipped, as after `Client.IntegrityPoll`. Before, it was a READ like any other, and the queued integrity poll ran after it. Who notices: an application that counts its outstation's integrity polls.
 
 ---
