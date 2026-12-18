@@ -10,6 +10,10 @@
 
 - `(*Client).Sync(ctx)`: returns nil once the notices queued before it were delivered, ctx's error when ctx ends first, an error that matches `dnp3.ErrClosed` when the client is closed first, and one that matches `dnp3.ErrBusy` when it is called from the `Handler`, the state handler or another goroutine on which the library calls the application's code.
 
+### Changed
+
+- A `WithPoll` of `app.ClassHeaders(1, 2, 3, 0)` is an integrity poll: when it completes, an integrity poll queued for a restart (IIN1.7) or an event buffer overflow (IIN2.3) is skipped, as after `Client.IntegrityPoll`. Before, it was a READ like any other, and the queued integrity poll ran after it. Who notices: an application that counts its outstation's integrity polls.
+
 ---
 
 ## v1.26.1
