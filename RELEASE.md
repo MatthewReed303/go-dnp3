@@ -1,5 +1,18 @@
 # go-dnp3 Releases
 
+## v1.27.0
+
+**Date:** 2026-12-31
+**Previous release:** v1.26.1
+
+A `WithPoll` of classes 1, 2, 3 and 0 counts as an integrity poll. No change to the exported API.
+
+### Changed
+
+- A `WithPoll` of `app.ClassHeaders(1, 2, 3, 0)` is an integrity poll (IEEE 1815-2012 clause 5.1.5.2: one READ of g60v2, g60v3, g60v4 and g60v1, qualifier 6, in that order): when it completes, an integrity poll queued for a restart (IIN1.7) or an event buffer overflow (IIN2.3) is skipped, as after `Client.IntegrityPoll`. Before, it was a READ like any other, and the queued integrity poll ran after it. Who notices: an application that counts its outstation's integrity polls.
+
+---
+
 ## v1.26.1
 
 **Date:** 2026-12-15
