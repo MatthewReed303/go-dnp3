@@ -166,7 +166,8 @@ func (c *Client) pollLoop(i int, p Poll, stop <-chan struct{}) {
 	timer := time.NewTimer(p.Interval)
 	defer timer.Stop()
 	name := "poll-" + strconv.Itoa(i)
-	// A poll of classes 1, 2, 3 and 0, in that order, is an integrity poll:
+	// A poll of classes 1, 2, 3 and 0, in that order, is an integrity poll
+	// (IEEE 1815-2012 clause 5.1.5.2):
 	// one queued for a restart or an overflow is skipped once it completed.
 	integrity := slices.EqualFunc(p.Headers, app.ClassHeaders(1, 2, 3, 0), func(a, b app.Header) bool {
 		return a.GV == b.GV && a.Qualifier == b.Qualifier && len(a.Objects) == 0
