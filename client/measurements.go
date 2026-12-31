@@ -235,7 +235,7 @@ func (d *dispatcher) push(n notice) {
 		d.mu.Unlock()
 		return
 	}
-	if !n.isState && n.synced == nil {
+	if !n.isState {
 		n.missed, d.missed = d.missed, 0
 	}
 	d.queue = append(d.queue, n)
@@ -270,6 +270,29 @@ func (d *dispatcher) response(f *app.Fragment, cost int, unsolicited, automatic 
 		}
 	}
 	d.push(notice{frag: f, cost: cost, unsolicited: unsolicited})
+}
+
+// mark queues a mark of Client.Sync after the notices queued so far and
+// returns the channel its delivery closes. A mark is not counted in held
+// or cost, so it never makes the dispatcher full; when the last notice
+// queued is a mark already, its channel is shared, so calls of Sync that
+// end with their context while the Handler is held add one mark, not one
+// each.
+func (d *dispatcher) mark() chan struct{} {
+	d.mu.Lock()
+	if k := len(d.queue); k > 0 && d.queue[k-1].synced != nil {
+		ch := d.queue[k-1].synced
+		d.mu.Unlock()
+		return ch
+	}
+	ch := make(chan struct{})
+	d.queue = append(d.queue, notice{synced: ch})
+	d.mu.Unlock()
+	select {
+	case d.signal <- struct{}{}:
+	default:
+	}
+	return ch
 }
 
 func (d *dispatcher) state(s dnp3.State, err error) {
@@ -343,6 +366,11 @@ func (d *dispatcher) loop(rest *[]notice) {
 // deliver hands one notice to the application, recovering from a panic in
 // its handler: the notice is lost, the dispatcher goes on.
 func (d *dispatcher) deliver(n notice) {
+	if n.synced != nil {
+		// A mark of Client.Sync: not counted in held, it frees no room.
+		close(n.synced)
+		return
+	}
 	defer func() {
 		if r := recover(); r != nil {
 			d.c.log.Error("panic while delivering", "panic", r, "stack", string(debug.Stack()))
@@ -356,10 +384,6 @@ func (d *dispatcher) deliver(n notice) {
 		default:
 		}
 	}()
-	if n.synced != nil {
-		close(n.synced)
-		return
-	}
 	o := d.c.opts
 	if n.isState {
 		if o.stateHandler != nil {
@@ -400,8 +424,7 @@ func (c *Client) Sync(ctx context.Context) error {
 	if appframe.InServe() {
 		return fmt.Errorf("%w: Sync called from a handler", dnp3.ErrBusy)
 	}
-	done := make(chan struct{})
-	c.events.push(notice{synced: done})
+	done := c.events.mark()
 	select {
 	case <-done:
 		return nil

@@ -96,3 +96,54 @@ func TestSyncAfterClose(t *testing.T) {
 		t.Fatalf("Sync after Close: %v", err)
 	}
 }
+
+// TestSyncMarksAreNotNotices: while the Handler is held, calls of Sync
+// that end with their context add one mark between them, and a mark does
+// not count towards the notices that make the dispatcher full, so it
+// never costs the Handler a response (ResponseInfo.Missed).
+func TestSyncMarksAreNotNotices(t *testing.T) {
+	_, addr := outstation(t)
+	release := make(chan struct{})
+	var once sync.Once
+	t.Cleanup(func() { once.Do(func() { close(release) }) })
+	c, err := Dial(testCtx(t), addr, WithAddresses(1, 10), WithHandler(HandlerFunc(func(ResponseInfo, []Measurement) {
+		<-release
+	})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }()
+
+	for range 50 {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond)
+		if err := c.Sync(ctx); !errors.Is(err, context.DeadlineExceeded) {
+			cancel()
+			t.Fatalf("Sync with the Handler held: %v", err)
+		}
+		cancel()
+	}
+	// The Handler holds one notice; held counts it and the notices
+	// queued, not the marks.
+	d := c.events
+	d.mu.Lock()
+	marks, notices := 0, 0
+	for _, n := range d.queue {
+		if n.synced != nil {
+			marks++
+		} else {
+			notices++
+		}
+	}
+	held := d.held
+	d.mu.Unlock()
+	if held != notices+1 {
+		t.Errorf("held %d with %d notices queued and one in the Handler: a mark counted as a notice", held, notices)
+	}
+	if marks == 0 || marks > 2 {
+		t.Errorf("%d marks queued after 50 calls of Sync", marks)
+	}
+	once.Do(func() { close(release) })
+	if err := c.Sync(testCtx(t)); err != nil {
+		t.Fatal(err)
+	}
+}
