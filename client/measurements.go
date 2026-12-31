@@ -3,6 +3,8 @@
 package client
 
 import (
+	"context"
+	"fmt"
 	"runtime/debug"
 	"sync"
 	"sync/atomic"
@@ -205,6 +207,9 @@ type notice struct {
 	state       dnp3.State
 	err         error
 	isState     bool
+	// synced, when set, is a mark of Client.Sync: delivering it closes
+	// the channel, and nothing else.
+	synced chan struct{}
 }
 
 func newDispatcher(c *Client) *dispatcher {
@@ -221,14 +226,22 @@ func (d *dispatcher) full() bool {
 
 func (d *dispatcher) push(n notice) {
 	d.mu.Lock()
-	if n.isState && len(d.queue) > 0 && d.queue[len(d.queue)-1].isState {
+	if n.isState {
 		// Coalesced with the state change before it, not delivered yet:
 		// the state handler learns the latest state and its reason, and
 		// a reconnect loop that fails while the handler is slow holds
-		// one notice, not one per attempt.
-		d.queue[len(d.queue)-1] = n
-		d.mu.Unlock()
-		return
+		// one notice, not one per attempt. A mark of Sync between them
+		// does not keep them apart: the mark waits for what was queued
+		// before it, and the latest state replaces an older one.
+		k := len(d.queue)
+		if k > 0 && d.queue[k-1].synced != nil {
+			k--
+		}
+		if k > 0 && d.queue[k-1].isState {
+			d.queue[k-1] = n
+			d.mu.Unlock()
+			return
+		}
 	}
 	if !n.isState {
 		n.missed, d.missed = d.missed, 0
@@ -265,6 +278,29 @@ func (d *dispatcher) response(f *app.Fragment, cost int, unsolicited, automatic 
 		}
 	}
 	d.push(notice{frag: f, cost: cost, unsolicited: unsolicited})
+}
+
+// mark queues a mark of Client.Sync after the notices queued so far and
+// returns the channel its delivery closes. A mark is not counted in held
+// or cost, so it never makes the dispatcher full; when the last notice
+// queued is a mark already, its channel is shared, so calls of Sync that
+// end with their context while the Handler is held add one mark, not one
+// each.
+func (d *dispatcher) mark() chan struct{} {
+	d.mu.Lock()
+	if k := len(d.queue); k > 0 && d.queue[k-1].synced != nil {
+		ch := d.queue[k-1].synced
+		d.mu.Unlock()
+		return ch
+	}
+	ch := make(chan struct{})
+	d.queue = append(d.queue, notice{synced: ch})
+	d.mu.Unlock()
+	select {
+	case d.signal <- struct{}{}:
+	default:
+	}
+	return ch
 }
 
 func (d *dispatcher) state(s dnp3.State, err error) {
@@ -338,6 +374,11 @@ func (d *dispatcher) loop(rest *[]notice) {
 // deliver hands one notice to the application, recovering from a panic in
 // its handler: the notice is lost, the dispatcher goes on.
 func (d *dispatcher) deliver(n notice) {
+	if n.synced != nil {
+		// A mark of Client.Sync: not counted in held, it frees no room.
+		close(n.synced)
+		return
+	}
 	defer func() {
 		if r := recover(); r != nil {
 			d.c.log.Error("panic while delivering", "panic", r, "stack", string(debug.Stack()))
@@ -372,4 +413,43 @@ func (d *dispatcher) deliver(n notice) {
 		return
 	}
 	o.handler.HandleMeasurements(info, ms)
+}
+
+// Sync waits until the Handler and the state handler have returned from
+// every response fragment and state change the client queued for them
+// before Sync was called. Once Connect has returned, that includes the
+// responses of its startup sequence; once a request has returned, its
+// response (one that came while the Handler had fallen behind is in the
+// request's Result alone: see Handler). It returns ctx's error when ctx
+// ends first, and dnp3.ErrClosed when the client is closed first.
+//
+// It fails with dnp3.ErrBusy when called from the Handler or the state
+// handler, which would wait for themselves, or from another goroutine on
+// which the library calls the application's code, a decision hook or
+// another client's handlers: the library does not tell those apart
+// (internal/appframe).
+func (c *Client) Sync(ctx context.Context) error {
+	if appframe.InServe() {
+		return fmt.Errorf("%w: Sync called from a handler", dnp3.ErrBusy)
+	}
+	return awaitMark(ctx, c.events.mark(), c.closeCh)
+}
+
+// awaitMark waits until done, a mark of Sync, is delivered. When the
+// client is closed, the final drain of the dispatcher may have delivered
+// it: then Sync succeeds, otherwise it returns dnp3.ErrClosed.
+func awaitMark(ctx context.Context, done, closed <-chan struct{}) error {
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-closed:
+		select {
+		case <-done:
+			return nil
+		default:
+			return dnp3.ErrClosed
+		}
+	}
 }
