@@ -242,7 +242,7 @@ func (c *Client) eventPollTask(classes []int) task {
 			}
 		}
 		res, err := c.EventPoll(ctx, classes...)
-		if err == nil && res != nil && len(res.Measurements()) == 0 && res.IIN&app.IINClassEvents != 0 {
+		if err == nil && res != nil && !carriesObjects(res) && res.IIN&app.IINClassEvents != 0 {
 			c.emptyEventPoll.Store(time.Now().UnixNano())
 		} else if err == nil {
 			c.emptyEventPoll.Store(0)
@@ -251,20 +251,44 @@ func (c *Client) eventPollTask(classes []int) task {
 	}}
 }
 
-// eventPollAfter queues the automatic event poll again after d, unless
-// one is already put off.
+// carriesObjects reports whether a response brought any object: an
+// event of any kind (measurements, file events, virtual terminal events,
+// security statistics, ...), not only those Measurements decodes.
+func carriesObjects(res *Result) bool {
+	for _, f := range res.Fragments {
+		if len(f.Headers) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// eventPollAfter queues the automatic event poll again after d. When one
+// is already put off, the classes are added to it, so a class reported
+// meanwhile is polled with it, not dropped.
 func (c *Client) eventPollAfter(d time.Duration, classes []int) {
 	c.taskMu.Lock()
 	defer c.taskMu.Unlock()
+	for _, cl := range classes {
+		c.eventPollClasses |= 1 << cl
+	}
 	if c.eventPollTimer != nil {
 		return
 	}
 	c.eventPollTimer = time.AfterFunc(d, func() {
 		c.taskMu.Lock()
 		c.eventPollTimer = nil
+		mask := c.eventPollClasses
+		c.eventPollClasses = 0
 		c.taskMu.Unlock()
+		var put []int
+		for cl := 1; cl <= 3; cl++ {
+			if mask&(1<<cl) != 0 {
+				put = append(put, cl)
+			}
+		}
 		if !c.isClosed() {
-			c.enqueue(context.Background(), c.eventPollTask(classes))
+			c.enqueue(context.Background(), c.eventPollTask(put))
 		}
 	})
 }

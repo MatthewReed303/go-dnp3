@@ -38,3 +38,38 @@ func TestAStuckClassBitPacesTheAutomaticEventPoll(t *testing.T) {
 		t.Fatalf("%d READs in 1.6 s with a stuck class bit", n)
 	}
 }
+
+// A response that brings objects the Handler is not given as
+// measurements, a file event for one, still brought events: it lifts the
+// pacing, as measurements do.
+func TestCarriesObjects(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		res  *Result
+		want bool
+	}{
+		{"no fragment", &Result{}, false},
+		{"no header", &Result{Fragments: []*app.Fragment{{}, {}}}, false},
+		{"a file event", &Result{Fragments: []*app.Fragment{{}, {Headers: []app.Header{{GV: app.G70V7}}}}}, true},
+	} {
+		if got := carriesObjects(tc.res); got != tc.want {
+			t.Errorf("%s: carriesObjects = %t", tc.name, got)
+		}
+	}
+}
+
+// A class reported while an event poll is put off is polled with it: the
+// classes of the polls put off are merged, not dropped.
+func TestPutOffEventPollsMergeTheirClasses(t *testing.T) {
+	c := &Client{}
+	c.eventPollAfter(time.Hour, []int{1})
+	c.eventPollAfter(time.Hour, []int{2, 3})
+	c.taskMu.Lock()
+	defer c.taskMu.Unlock()
+	if c.eventPollTimer == nil || !c.eventPollTimer.Stop() {
+		t.Fatal("no event poll put off")
+	}
+	if c.eventPollClasses != 1<<1|1<<2|1<<3 {
+		t.Fatalf("classes put off: %08b", c.eventPollClasses)
+	}
+}

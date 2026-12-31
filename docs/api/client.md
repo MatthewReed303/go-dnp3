@@ -115,6 +115,9 @@ type Client struct {
 	// eventPollTimer, guarded by taskMu, queues the event poll put off
 	// until the response timeout has passed since (eventPollTask).
 
+	// eventPollClasses, guarded by taskMu, are the classes (bit 1 << class)
+	// of the event poll put off.
+
 	// dual is the dual end point of WithDualEndpoint, nil without.
 
 }

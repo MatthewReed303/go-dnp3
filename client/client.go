@@ -119,6 +119,9 @@ type Client struct {
 	// until the response timeout has passed since (eventPollTask).
 	emptyEventPoll atomic.Int64
 	eventPollTimer *time.Timer
+	// eventPollClasses, guarded by taskMu, are the classes (bit 1 << class)
+	// of the event poll put off.
+	eventPollClasses uint8
 
 	// dual is the dual end point of WithDualEndpoint, nil without.
 	dual *dualEndpoint
