@@ -5,11 +5,15 @@
 **Date:** 2026-12-31
 **Previous release:** v1.26.1
 
-`Client.Sync` waits until the `Handler` and the state handler have returned from every response fragment and state change the client queued for them before the call. An application that keeps what its `Handler` is given can call it after `Connect` to have the startup sequence's integrity poll in hand, instead of running an integrity poll of its own (IEEE 1815-2012 clause 5.1.1.2, step 4, asks for one at master startup, which the startup sequence already runs). New exported identifier only.
+`Client.Sync` waits until the `Handler` and the state handler have returned from every response fragment and state change the client queued for them before the call. An application that keeps what its `Handler` is given can call it after `Connect` to have the startup sequence's integrity poll in hand, instead of running an integrity poll of its own (IEEE 1815-2012 clause 5.1.1.2, step 4, asks for one at master startup, which the startup sequence already runs). A `WithPoll` of classes 1, 2, 3 and 0 counts as an integrity poll. New exported identifier only.
 
 ### Added
 
 - `(*Client).Sync(ctx)`: returns nil once the notices queued before it were delivered, ctx's error when ctx ends first, an error that matches `dnp3.ErrClosed` when the client is closed first, and one that matches `dnp3.ErrBusy` when it is called from the `Handler`, the state handler or another goroutine on which the library calls the application's code.
+
+### Changed
+
+- A `WithPoll` of `app.ClassHeaders(1, 2, 3, 0)` is an integrity poll (IEEE 1815-2012 clause 5.1.5.2: one READ of g60v2, g60v3, g60v4 and g60v1, qualifier 6, in that order): when it completes, an integrity poll queued for a restart (IIN1.7) or an event buffer overflow (IIN2.3) is skipped, as after `Client.IntegrityPoll`. Before, it was a READ like any other, and the queued integrity poll ran after it. Who notices: an application that counts its outstation's integrity polls.
 
 ---
 
