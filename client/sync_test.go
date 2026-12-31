@@ -147,3 +147,50 @@ func TestSyncMarksAreNotNotices(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TestAwaitMark: a mark delivered by the final drain of a closed client
+// is a success, one not delivered is dnp3.ErrClosed, and one never
+// delivered before ctx ends is ctx's error.
+func TestAwaitMark(t *testing.T) {
+	closed := make(chan struct{})
+	close(closed)
+	delivered := make(chan struct{})
+	close(delivered)
+	// Both delivered and closed are ready: whichever case select takes,
+	// Sync succeeds.
+	for range 64 {
+		if err := awaitMark(context.Background(), delivered, closed); err != nil {
+			t.Fatalf("a mark delivered before Close: %v", err)
+		}
+	}
+	if err := awaitMark(context.Background(), make(chan struct{}), closed); !errors.Is(err, dnp3.ErrClosed) {
+		t.Fatalf("a mark not delivered at Close: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := awaitMark(ctx, make(chan struct{}), make(chan struct{})); !errors.Is(err, context.Canceled) {
+		t.Fatalf("ctx ended first: %v", err)
+	}
+}
+
+// TestSyncKeepsStateChangesCoalesced: a mark of Sync at the end of the
+// queue does not keep the state changes after it from being coalesced
+// with the one before it, so a reconnect loop that fails while the state
+// handler is held, with Sync called between the attempts, holds one state
+// notice and one mark, not one of each per attempt.
+func TestSyncKeepsStateChangesCoalesced(t *testing.T) {
+	d := newDispatcher(&Client{})
+	d.state(dnp3.StateConnecting, nil)
+	for range 100 {
+		d.mark()
+		d.state(dnp3.StateDisconnected, errors.New("connect failed"))
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(d.queue) != 2 || !d.queue[0].isState || d.queue[1].synced == nil {
+		t.Fatalf("%d notices queued after 100 attempts with Sync between them", len(d.queue))
+	}
+	if d.queue[0].state != dnp3.StateDisconnected {
+		t.Fatalf("queued state %v, not the latest", d.queue[0].state)
+	}
+}

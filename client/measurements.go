@@ -226,14 +226,22 @@ func (d *dispatcher) full() bool {
 
 func (d *dispatcher) push(n notice) {
 	d.mu.Lock()
-	if n.isState && len(d.queue) > 0 && d.queue[len(d.queue)-1].isState {
+	if n.isState {
 		// Coalesced with the state change before it, not delivered yet:
 		// the state handler learns the latest state and its reason, and
 		// a reconnect loop that fails while the handler is slow holds
-		// one notice, not one per attempt.
-		d.queue[len(d.queue)-1] = n
-		d.mu.Unlock()
-		return
+		// one notice, not one per attempt. A mark of Sync between them
+		// does not keep them apart: the mark waits for what was queued
+		// before it, and the latest state replaces an older one.
+		k := len(d.queue)
+		if k > 0 && d.queue[k-1].synced != nil {
+			k--
+		}
+		if k > 0 && d.queue[k-1].isState {
+			d.queue[k-1] = n
+			d.mu.Unlock()
+			return
+		}
 	}
 	if !n.isState {
 		n.missed, d.missed = d.missed, 0
@@ -424,13 +432,19 @@ func (c *Client) Sync(ctx context.Context) error {
 	if appframe.InServe() {
 		return fmt.Errorf("%w: Sync called from a handler", dnp3.ErrBusy)
 	}
-	done := c.events.mark()
+	return awaitMark(ctx, c.events.mark(), c.closeCh)
+}
+
+// awaitMark waits until done, a mark of Sync, is delivered. When the
+// client is closed, the final drain of the dispatcher may have delivered
+// it: then Sync succeeds, otherwise it returns dnp3.ErrClosed.
+func awaitMark(ctx context.Context, done, closed <-chan struct{}) error {
 	select {
 	case <-done:
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
-	case <-c.closeCh:
+	case <-closed:
 		select {
 		case <-done:
 			return nil
